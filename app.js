@@ -1,6 +1,7 @@
 const DB_NAME = 'classroom-seats';
 const DB_VERSION = 2;
 let db;
+let pendingBulk = [];
 const $ = (selector) => document.querySelector(selector);
 const today = new Date();
 const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -46,6 +47,7 @@ function openDb() {
 }
 function all(store) { return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);}); }
 function write(store, value, method='put') { return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store)[method](value);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
+function writeMany(store, values) { return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),objectStore=tx.objectStore(store);for(const value of values)objectStore.add(value);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 function removeStudent(id) { return new Promise((resolve,reject)=>{const tx=db.transaction(['students','attendance'],'readwrite');tx.objectStore('students').delete(id);const req=tx.objectStore('attendance').index('studentId').openCursor(IDBKeyRange.only(id));req.onsuccess=()=>{const c=req.result;if(c){c.delete();c.continue();}};tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 const esc = (s) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sortRoster = (items) => items.sort((a,b)=>a.seat.localeCompare(b.seat,undefined,{numeric:true,sensitivity:'base'}));
@@ -62,6 +64,22 @@ function studentDetails(student) {
   return parts.length?`<span class="seat-label">${parts.join(' · ')}</span>`:'';
 }
 function portrait(student) { return student.picture?`<img class="portrait" src="${student.picture}" alt="Picture of ${esc(student.name)}">`:'<span class="portrait placeholder" aria-hidden="true">👤</span>'; }
+function addSheetRow(values={}) {
+  const row=document.createElement('tr');
+  for (const [field,placeholder] of [['name','Student name'],['seat','Seat'],['subject','Subject'],['grade','Grade']]) {
+    const cell=document.createElement('td'),input=document.createElement('input');
+    input.className=`sheet-${field}`;input.setAttribute('aria-label',placeholder);input.placeholder=placeholder;input.value=values[field]||'';cell.append(input);row.append(cell);
+  }
+  const pictureCell=document.createElement('td'),pictureInput=document.createElement('input'),preview=document.createElement('img');
+  pictureInput.type='file';pictureInput.accept='image/*';pictureInput.className='sheet-picture';pictureInput.setAttribute('aria-label','Optional student picture');
+  preview.className='sheet-picture-preview';preview.alt='Selected student picture preview';preview.hidden=true;
+  pictureInput.addEventListener('change',()=>{if(pictureInput.dataset.previewUrl)URL.revokeObjectURL(pictureInput.dataset.previewUrl);const file=pictureInput.files[0];if(!file){preview.hidden=true;return;}const url=URL.createObjectURL(file);pictureInput.dataset.previewUrl=url;preview.src=url;preview.hidden=false;});
+  pictureCell.className='sheet-picture-cell';pictureCell.append(pictureInput,preview);row.append(pictureCell);
+  const actions=document.createElement('td'),remove=document.createElement('button');
+  remove.type='button';remove.className='row-remove';remove.dataset.removeSheetRow='';remove.setAttribute('aria-label','Remove this row');remove.textContent='×';actions.append(remove);row.append(actions);
+  $('#sheet-rows').append(row);
+}
+function resetSheetRows(count=5) { $('#sheet-rows').querySelectorAll('.sheet-picture').forEach(input=>{if(input.dataset.previewUrl)URL.revokeObjectURL(input.dataset.previewUrl);});$('#sheet-rows').replaceChildren();for(let i=0;i<count;i++)addSheetRow(); }
 
 async function sectionStudents() { return sortRoster((await all('students')).filter(student=>Number(student.sectionId)===activeSectionId)); }
 async function renderSectionControls() {
@@ -93,18 +111,23 @@ async function renderRoster() {
   const roster=await sectionStudents();
   $('#roster').innerHTML=roster.length?roster.map(s=>`<article class="student-card">${portrait(s)}<div class="student-info"><span class="student-name">${esc(s.name)}</span><span class="seat-label">Seat ${esc(s.seat)}</span>${studentDetails(s)}</div><div class="attendance-actions"><button class="secondary" data-edit="${s.id}" data-seat="${esc(s.seat)}">Change seat</button><button class="absent" data-delete="${s.id}" data-name="${esc(s.name)}">Remove</button></div></article>`).join(''):'<div class="empty">No students yet. Add the first student above.</div>';
 }
-function seatCard(seat, student) {
+function seatCard(seat, student, status) {
   if (!student) return `<article class="map-seat empty-seat"><span class="seat-number">${seat}</span><span class="empty-seat-mark" aria-hidden="true">＋</span><span class="seat-name">Empty seat</span></article>`;
-  return `<article class="map-seat occupied-seat">${portrait(student)}<span class="seat-number">${seat}</span><span class="seat-name" title="${esc(student.name)}">${esc(student.name)}</span></article>`;
+  const label=status||'Not marked',statusClass=status==='Present'?'present':status==='Absent'?'absent':'unmarked';
+  return `<article class="map-seat occupied-seat">${portrait(student)}<span class="seat-number">${seat}</span><span class="seat-name" title="${esc(student.name)}">${esc(student.name)}</span><span class="map-status ${statusClass}">${label}</span><div class="map-attendance-actions"><button type="button" data-seat-mark="Present" data-id="${student.id}" aria-label="Mark ${esc(student.name)} present" title="Mark present" class="${status==='Present'?'selected':''}">Present</button><button type="button" data-seat-mark="Absent" data-id="${student.id}" aria-label="Mark ${esc(student.name)} absent" title="Mark absent" class="absent ${status==='Absent'?'selected':''}">Absent</button></div></article>`;
 }
 async function renderSeating() {
   const roster=await sectionStudents();
   const bySeat=new Map(roster.map(student=>[student.seat.trim().toUpperCase(),student]));
+  const studentIds=new Set(roster.map(student=>student.id)),day=$('#attendance-date').value;
+  const attendance=(await all('attendance')).filter(record=>record.day===day&&studentIds.has(record.studentId));
+  const statusById=new Map(attendance.map(record=>[record.studentId,record.status]));
+  $('#seating-date-note').textContent=`Attendance status for ${day}`;
   const leftLabels=['A','B','C','D','E'], rightLabels=['G','H','I','J','K'];
   for (const [container, labels] of [['#left-seats',leftLabels],['#right-seats',rightLabels]]) {
-    $(container).innerHTML=[1,2,3,4].flatMap(row=>labels.map(letter=>{const seat=`${letter}${row}`;return seatCard(seat,bySeat.get(seat));})).join('');
+    $(container).innerHTML=[1,2,3,4,5].flatMap(row=>labels.map(letter=>{const seat=`${letter}${row}`,student=bySeat.get(seat);return seatCard(seat,student,student?statusById.get(student.id):'');})).join('');
   }
-  const placed=new Set([...leftLabels,...rightLabels].flatMap(letter=>[1,2,3,4].map(row=>`${letter}${row}`)));
+  const placed=new Set([...leftLabels,...rightLabels].flatMap(letter=>[1,2,3,4,5].map(row=>`${letter}${row}`)));
   const unplaced=roster.filter(student=>!placed.has(student.seat.trim().toUpperCase()));
   $('#unplaced-wrap').hidden=unplaced.length===0;
   $('#unplaced-list').innerHTML=unplaced.map(student=>`<article class="student-card">${portrait(student)}<div class="student-info"><span class="student-name">${esc(student.name)}</span><span class="seat-label">Seat ${esc(student.seat)}</span>${studentDetails(student)}</div></article>`).join('');
@@ -117,13 +140,63 @@ async function renderHistory() {
   $('#history-list').innerHTML=[...grouped].map(([day,rows])=>`<section class="history-day"><h3>${day}</h3>${rows.map(r=>`<div class="history-row"><span>${esc(names.get(r.studentId))}</span><span class="status ${r.status}">${r.status}</span></div>`).join('')}</section>`).join('')||'<div class="empty">No attendance records for this month.</div>';
 }
 
-document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.tab,.page').forEach(el=>el.classList.remove('active'));button.classList.add('active');$('#'+button.dataset.page).classList.add('active');}));
+document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.tab,.page').forEach(el=>el.classList.remove('active'));button.classList.add('active');$('#'+button.dataset.page).classList.add('active');if(button.dataset.page==='seating')renderSeating();}));
 $('#attendance-date').value=localISO(today); $('#history-month').value=localISO(today).slice(0,7);
+resetSheetRows();
 $('#section-select').addEventListener('change',async event=>{activeSectionId=Number(event.target.value);localStorage.setItem(SECTION_KEY,String(activeSectionId));await render();});
 $('#section-form').addEventListener('submit',async event=>{event.preventDefault();const name=$('#new-section-name').value.trim();if(!name)return;const sections=await all('sections');if(sections.some(section=>section.name.trim().toLocaleLowerCase()===name.toLocaleLowerCase())){alert('A section with that name already exists.');return;}try{await write('sections',{name},'add');activeSectionId=(await all('sections')).find(section=>section.name===name).id;localStorage.setItem(SECTION_KEY,String(activeSectionId));$('#section-form').reset();$('#save-state').textContent=`${name} added.`;await render();}catch(error){alert('Could not add this section.');}});
-$('#attendance-date').addEventListener('change',renderPlan); $('#history-month').addEventListener('change',renderHistory);
+$('#attendance-date').addEventListener('change',async()=>{await renderPlan();await renderSeating();}); $('#history-month').addEventListener('change',renderHistory);
 $('#student-form').addEventListener('submit',async event=>{event.preventDefault();const name=$('#student-name').value.trim(),seat=$('#student-seat').value.trim(),subject=$('#student-subject').value.trim(),grade=$('#student-grade').value.trim(),file=$('#student-picture').files[0];try{const picture=await imageAsDataUrl(file);await write('students',{name,seat,subject,grade,picture,sectionId:activeSectionId},'add');$('#student-form').reset();$('#save-state').textContent='Student and details saved on this device.';await render();}catch(e){alert(e.name==='ConstraintError'?'That student name or seat is already used in this section.':'Could not save student or picture.');}});
-$('#plan').addEventListener('click',async event=>{const button=event.target.closest('[data-mark]');if(!button)return;const studentId=Number(button.dataset.id),day=$('#attendance-date').value;await write('attendance',{key:`${studentId}|${day}`,studentId,day,status:button.dataset.mark});$('#save-state').textContent=`Attendance saved for ${day}.`;await renderPlan();});
+$('#add-sheet-row').addEventListener('click',()=>{addSheetRow();$('#sheet-rows tr:last-child .sheet-name').focus();});
+$('#sheet-rows').addEventListener('click',event=>{if(event.target.closest('[data-remove-sheet-row]')){const row=event.target.closest('tr');row.querySelectorAll('.sheet-picture').forEach(input=>{if(input.dataset.previewUrl)URL.revokeObjectURL(input.dataset.previewUrl);});row.remove();if(!$('#sheet-rows tr').length)addSheetRow();}});
+$('#clear-sheet').addEventListener('click',()=>{$('#sheet-result').textContent='';resetSheetRows();});
+$('#save-sheet').addEventListener('click',async()=>{
+  const rows=[...$('#sheet-rows').querySelectorAll('tr')],existing=await sectionStudents();
+  const names=new Set(existing.map(s=>s.name.trim().toLocaleLowerCase())),seats=new Set(existing.map(s=>s.seat.trim().toLocaleLowerCase()));
+  const drafts=[],issues=[];rows.forEach((row,index)=>{
+    row.classList.remove('sheet-invalid');
+    const name=row.querySelector('.sheet-name').value.trim(),seat=row.querySelector('.sheet-seat').value.trim(),subject=row.querySelector('.sheet-subject').value.trim(),grade=row.querySelector('.sheet-grade').value.trim();
+    if(!name&&!seat&&!subject&&!grade)return;
+    const errors=[];if(!name)errors.push('name is required');if(!seat)errors.push('seat is required');
+    const normalizedName=name.toLocaleLowerCase(),normalizedSeat=seat.toLocaleLowerCase();
+    if(name&&names.has(normalizedName))errors.push('name is already used in this section');if(seat&&seats.has(normalizedSeat))errors.push('seat is already used in this section');
+    if(errors.length){row.classList.add('sheet-invalid');issues.push(`Row ${index+1}: ${errors.join(', ')}`);return;}
+    names.add(normalizedName);seats.add(normalizedSeat);drafts.push({name,seat,subject,grade,file:row.querySelector('.sheet-picture').files[0]||null,sectionId:activeSectionId});
+  });
+  if(!drafts.length&&!issues.length){$('#sheet-result').textContent='Enter at least one student row.';return;}
+  if(issues.length){$('#sheet-result').innerHTML=`<p>Please fix these rows, then save again:</p><ul>${issues.map(issue=>`<li class="bulk-error">${esc(issue)}</li>`).join('')}</ul>`;return;}
+  try{const entries=await Promise.all(drafts.map(async draft=>({name:draft.name,seat:draft.seat,subject:draft.subject,grade:draft.grade,picture:await imageAsDataUrl(draft.file),sectionId:draft.sectionId})));await writeMany('students',entries);resetSheetRows();$('#sheet-result').textContent=`Saved ${entries.length} student${entries.length===1?'':'s'} in this section.`;$('#save-state').textContent=`${entries.length} students saved on this device.`;await render();}
+  catch(error){$('#sheet-result').textContent='Could not save the rows. Check for duplicate names or seats and try again.';}
+});
+$('#bulk-input').addEventListener('input',()=>{pendingBulk=[];$('#add-bulk').disabled=true;$('#bulk-result').textContent='';});
+$('#preview-bulk').addEventListener('click',async()=>{
+  const raw=$('#bulk-input').value.trim();
+  if(!raw){$('#bulk-result').textContent='Paste student rows first.';return;}
+  const rows=raw.split(/\r?\n/).map(line=>line.includes('\t')?line.split('\t'):line.split(',')).filter(cells=>cells.some(cell=>cell.trim()));
+  if(rows.length&&/^(student\s*)?name$/i.test(rows[0][0].trim())&&/^(seat|seat\s*label)$/i.test((rows[0][1]||'').trim()))rows.shift();
+  const existing=await sectionStudents(),names=new Set(existing.map(s=>s.name.trim().toLocaleLowerCase())),seats=new Set(existing.map(s=>s.seat.trim().toLocaleLowerCase()));
+  pendingBulk=[];const preview=[];
+  rows.forEach((cells,index)=>{
+    const name=(cells[0]||'').trim(),seat=(cells[1]||'').trim(),subject=(cells[2]||'').trim(),grade=(cells[3]||'').trim();
+    if(!name&&!seat)return;
+    const errors=[];if(!name)errors.push('missing name');if(!seat)errors.push('missing seat');
+    const normalizedName=name.toLocaleLowerCase(),normalizedSeat=seat.toLocaleLowerCase();
+    if(name&&names.has(normalizedName))errors.push('name already used');if(seat&&seats.has(normalizedSeat))errors.push('seat already used');
+    if(!errors.length){names.add(normalizedName);seats.add(normalizedSeat);pendingBulk.push({name,seat,subject,grade,picture:'',sectionId:activeSectionId});}
+    preview.push(`<li class="${errors.length?'bulk-error':'bulk-ready'}"><span>Row ${index+1}: ${esc(name||'(no name)')} · ${esc(seat||'(no seat)')}</span><strong>${errors.length?esc(errors.join(', ')):'Ready'}</strong></li>`);
+  });
+  $('#bulk-result').innerHTML=preview.length?`<p>${pendingBulk.length} row(s) ready; ${preview.length-pendingBulk.length} need changes.</p><ul>${preview.join('')}</ul>`:'No student rows found.';
+  $('#add-bulk').disabled=pendingBulk.length===0;
+  $('#add-bulk').textContent=pendingBulk.length?`Add ${pendingBulk.length} valid student${pendingBulk.length===1?'':'s'}`:'Add valid students';
+});
+$('#add-bulk').addEventListener('click',async()=>{
+  if(!pendingBulk.length)return;
+  const count=pendingBulk.length;
+  try{await writeMany('students',pendingBulk);pendingBulk=[];$('#bulk-input').value='';$('#bulk-result').textContent=`Added ${count} student${count===1?'':'s'} to this section.`;$('#add-bulk').disabled=true;$('#add-bulk').textContent='Add valid students';$('#save-state').textContent=`${count} students saved on this device.`;await render();}
+  catch(error){$('#bulk-result').textContent='Could not add the rows. Check for duplicate names or seats, then preview again.';$('#add-bulk').disabled=true;}
+});
+$('#plan').addEventListener('click',async event=>{const button=event.target.closest('[data-mark]');if(!button)return;const studentId=Number(button.dataset.id),day=$('#attendance-date').value;await write('attendance',{key:`${studentId}|${day}`,studentId,day,status:button.dataset.mark});$('#save-state').textContent=`Attendance saved for ${day}.`;await renderPlan();await renderSeating();});
+$('#seating').addEventListener('click',async event=>{const button=event.target.closest('[data-seat-mark]');if(!button)return;const studentId=Number(button.dataset.id),day=$('#attendance-date').value;await write('attendance',{key:`${studentId}|${day}`,studentId,day,status:button.dataset.seatMark});$('#save-state').textContent=`Attendance saved for ${day}.`;await renderPlan();await renderSeating();});
 $('#roster').addEventListener('click',async event=>{const del=event.target.closest('[data-delete]');if(del){if(confirm(`Remove ${del.dataset.name} and their attendance records?`)){await removeStudent(Number(del.dataset.delete));await render();}return;}const edit=event.target.closest('[data-edit]');if(edit){$('#edit-id').value=edit.dataset.edit;$('#edit-seat').value=edit.dataset.seat;$('#edit-dialog').showModal();}});
 $('#edit-form').addEventListener('submit',async event=>{if(event.submitter?.id!=='save-seat')return;event.preventDefault();const roster=await all('students'),student=roster.find(s=>s.id===Number($('#edit-id').value));student.seat=$('#edit-seat').value.trim();try{await write('students',student);$('#edit-dialog').close();await render();}catch(e){alert(e.name==='ConstraintError'?'That seat is already assigned.':'Could not update seat.');}});
 
