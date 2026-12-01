@@ -6,7 +6,9 @@ const $ = (selector) => document.querySelector(selector);
 const today = new Date();
 const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const SECTION_KEY = 'classroom-active-section';
+const SORT_KEY = 'classroom-roster-sort';
 let activeSectionId = Number(localStorage.getItem(SECTION_KEY)) || null;
+let sortBySurname = localStorage.getItem(SORT_KEY) === 'surname';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -50,7 +52,15 @@ function write(store, value, method='put') { return new Promise((resolve,reject)
 function writeMany(store, values) { return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),objectStore=tx.objectStore(store);for(const value of values)objectStore.add(value);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 function removeStudent(id) { return new Promise((resolve,reject)=>{const tx=db.transaction(['students','attendance'],'readwrite');tx.objectStore('students').delete(id);const req=tx.objectStore('attendance').index('studentId').openCursor(IDBKeyRange.only(id));req.onsuccess=()=>{const c=req.result;if(c){c.delete();c.continue();}};tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 const esc = (s) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const sortRoster = (items) => items.sort((a,b)=>a.seat.localeCompare(b.seat,undefined,{numeric:true,sensitivity:'base'}));
+function lastName(name) {
+  const value=String(name||'').trim();
+  if(value.includes(','))return value.split(',')[0].trim();
+  const words=value.split(/\s+/).filter(Boolean);
+  return words.at(-1)||'';
+}
+const sortRoster = (items) => items.sort((a,b)=>sortBySurname
+  ? lastName(a.name).localeCompare(lastName(b.name),undefined,{sensitivity:'base'})||a.name.localeCompare(b.name,undefined,{sensitivity:'base'})
+  : a.seat.localeCompare(b.seat,undefined,{numeric:true,sensitivity:'base'}));
 function imageAsDataUrl(file) {
   if (!file) return Promise.resolve('');
   return new Promise((resolve,reject)=>{
@@ -81,6 +91,95 @@ function addSheetRow(values={}) {
 }
 function resetSheetRows(count=5) { $('#sheet-rows').querySelectorAll('.sheet-picture').forEach(input=>{if(input.dataset.previewUrl)URL.revokeObjectURL(input.dataset.previewUrl);});$('#sheet-rows').replaceChildren();for(let i=0;i<count;i++)addSheetRow(); }
 
+function parseCsv(text) {
+  const rows=[];let row=[],cell='',quoted=false;
+  for(let i=0;i<text.length;i++){
+    const char=text[i];
+    if(quoted){if(char==='"'&&text[i+1]==='"'){cell+='"';i++;}else if(char==='"')quoted=false;else cell+=char;}
+    else if(char==='"')quoted=true;
+    else if(char===','){row.push(cell);cell='';}
+    else if(char==='\n'||char==='\r'){if(char==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(value=>value.trim()))rows.push(row);row=[];cell='';}
+    else cell+=char;
+  }
+  row.push(cell);if(row.some(value=>value.trim()))rows.push(row);
+  return rows;
+}
+function parseXml(text) {
+  const document=new DOMParser().parseFromString(text,'application/xml');
+  if(document.querySelector('parsererror'))throw new Error('The Excel workbook contains invalid XML.');
+  return document;
+}
+function zipPath(path) {
+  const parts=[];
+  for(const part of path.replace(/\\/g,'/').split('/')){if(!part||part==='.')continue;if(part==='..')parts.pop();else parts.push(part);}
+  return parts.join('/');
+}
+async function readZipEntries(file) {
+  const buffer=await file.arrayBuffer(),view=new DataView(buffer),bytes=new Uint8Array(buffer),decoder=new TextDecoder();
+  let end=-1;for(let i=Math.max(0,buffer.byteLength-65557);i<=buffer.byteLength-22;i++)if(view.getUint32(i,true)===0x06054b50)end=i;
+  if(end<0)throw new Error('That file is not a readable .xlsx workbook.');
+  const entryCount=view.getUint16(end+10,true),centralOffset=view.getUint32(end+16,true),entries=new Map();let cursor=centralOffset;
+  for(let i=0;i<entryCount;i++){
+    if(view.getUint32(cursor,true)!==0x02014b50)throw new Error('The Excel workbook could not be read.');
+    const method=view.getUint16(cursor+10,true),compressedSize=view.getUint32(cursor+20,true),nameLength=view.getUint16(cursor+28,true),extraLength=view.getUint16(cursor+30,true),commentLength=view.getUint16(cursor+32,true),localOffset=view.getUint32(cursor+42,true);
+    const name=decoder.decode(bytes.slice(cursor+46,cursor+46+nameLength));entries.set(name,{method,compressedSize,localOffset});cursor+=46+nameLength+extraLength+commentLength;
+  }
+  return async path=>{
+    const entry=entries.get(path);if(!entry)return null;
+    const offset=entry.localOffset;if(view.getUint32(offset,true)!==0x04034b50)throw new Error('The Excel workbook could not be opened.');
+    const nameLength=view.getUint16(offset+26,true),extraLength=view.getUint16(offset+28,true),start=offset+30+nameLength+extraLength,data=bytes.slice(start,start+entry.compressedSize);
+    if(entry.method===0)return decoder.decode(data);
+    if(entry.method!==8||typeof DecompressionStream==='undefined')throw new Error('This browser cannot unpack this Excel file. Save it as CSV in Excel and import the CSV instead.');
+    try{return await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();}
+    catch(error){throw new Error('This Excel file could not be unpacked. Save it as CSV in Excel and import the CSV instead.');}
+  };
+}
+async function readXlsxRows(file) {
+  const readEntry=await readZipEntries(file);
+  const workbookText=await readEntry('xl/workbook.xml');
+  let sheetPath='xl/worksheets/sheet1.xml';
+  if(workbookText){
+    const workbook=parseXml(workbookText),firstSheet=workbook.getElementsByTagName('sheet')[0];
+    if(firstSheet){const relationId=firstSheet.getAttribute('r:id')||firstSheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'),relsText=await readEntry('xl/_rels/workbook.xml.rels');
+      if(relsText&&relationId){const rels=parseXml(relsText),relation=[...rels.getElementsByTagName('Relationship')].find(item=>item.getAttribute('Id')===relationId);if(relation)sheetPath=zipPath(relation.getAttribute('Target').startsWith('/')?relation.getAttribute('Target').slice(1):`xl/${relation.getAttribute('Target')}`);}
+    }
+  }
+  const sheetText=await readEntry(sheetPath);if(!sheetText)throw new Error('No worksheet was found in that Excel file.');
+  const sharedText=await readEntry('xl/sharedStrings.xml'),shared=sharedText?[...parseXml(sharedText).getElementsByTagName('si')].map(item=>[...item.getElementsByTagName('t')].map(node=>node.textContent).join('')):[];
+  const sheet=parseXml(sheetText),rows=[];
+  for(const rowNode of sheet.getElementsByTagName('row')){
+    const cells=[];
+    for(const cell of rowNode.getElementsByTagName('c')){
+      const letters=(cell.getAttribute('r').match(/[A-Z]+/i)||['A'])[0].toUpperCase();let column=0;for(const letter of letters)column=column*26+letter.charCodeAt(0)-64;column--;
+      const type=cell.getAttribute('t');let value='';
+      if(type==='inlineStr')value=[...cell.getElementsByTagName('t')].map(node=>node.textContent).join('');
+      else {const node=cell.getElementsByTagName('v')[0];value=node?.textContent||'';if(type==='s')value=shared[Number(value)]||'';}
+      cells[column]=String(value);
+    }
+    rows.push(cells.map(value=>value||''));
+  }
+  return rows;
+}
+function studentRowsFromGrid(grid) {
+  if(!grid.length)return [];
+  const normalize=value=>String(value||'').replace(/^\uFEFF/,'').toLocaleLowerCase().replace(/[^a-z0-9]/g,'');
+  const first=grid[0].map(normalize),find=aliases=>first.findIndex(value=>aliases.includes(value));
+  const nameColumn=find(['name','student','studentname','fullname','nameofstudent']),firstColumn=find(['firstname','givenname']),lastColumn=find(['lastname','surname','familyname']);
+  const hasHeaders=nameColumn>=0||(firstColumn>=0&&lastColumn>=0),header=hasHeaders?first:null,body=hasHeaders?grid.slice(1):grid;
+  const index=(aliases)=>header?header.findIndex(value=>aliases.includes(value)):-1;
+  const seatColumn=index(['seat','seatlabel','seatnumber']),subjectColumn=index(['subject']),gradeColumn=index(['grade']);
+  const mappedName=index(['name','student','studentname','fullname','nameofstudent']),mappedFirst=index(['firstname','givenname']),mappedLast=index(['lastname','surname','familyname']);
+  return body.map(row=>{
+    const name=hasHeaders?(mappedName>=0?row[mappedName]||'':[row[mappedFirst]||'',row[mappedLast]||''].filter(Boolean).join(' ')):row[0]||'';
+    return {name:String(name).trim(),seat:hasHeaders?(seatColumn>=0?String(row[seatColumn]||'').trim():''):String(row[1]||'').trim(),subject:hasHeaders?(subjectColumn>=0?String(row[subjectColumn]||'').trim():''):String(row[2]||'').trim(),grade:hasHeaders?(gradeColumn>=0?String(row[gradeColumn]||'').trim():''):String(row[3]||'').trim()};
+  }).filter(row=>row.name);
+}
+function assignMissingSeats(rows,existing) {
+  const taken=new Set(existing.map(student=>String(student.seat).trim().toLocaleLowerCase()));
+  const labels=['A','B','C','D','E','G','H','I','J','K'].flatMap(letter=>[1,2,3,4,5].map(number=>`${letter}${number}`));let extra=1;
+  return rows.map(row=>{let seat=row.seat;if(!seat){seat=labels.find(label=>!taken.has(label.toLocaleLowerCase()));if(!seat){while(taken.has(`S${extra}`.toLocaleLowerCase()))extra++;seat=`S${extra++}`;}}taken.add(seat.toLocaleLowerCase());return {...row,seat};});
+}
+
 async function sectionStudents() { return sortRoster((await all('students')).filter(student=>Number(student.sectionId)===activeSectionId)); }
 async function renderSectionControls() {
   let sections=await all('sections');
@@ -109,6 +208,7 @@ async function renderPlan() {
 }
 async function renderRoster() {
   const roster=await sectionStudents();
+  $('#sort-surname').textContent=sortBySurname?'Sort by seat':'Sort by last name A–Z';
   $('#roster').innerHTML=roster.length?roster.map(s=>`<article class="student-card">${portrait(s)}<div class="student-info"><span class="student-name">${esc(s.name)}</span><span class="seat-label">Seat ${esc(s.seat)}</span>${studentDetails(s)}</div><div class="attendance-actions"><button class="secondary" data-edit="${s.id}" data-seat="${esc(s.seat)}">Change seat</button><button class="absent" data-delete="${s.id}" data-name="${esc(s.name)}">Remove</button></div></article>`).join(''):'<div class="empty">No students yet. Add the first student above.</div>';
 }
 function seatCard(seat, student, status) {
@@ -143,6 +243,25 @@ async function renderHistory() {
 document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.tab,.page').forEach(el=>el.classList.remove('active'));button.classList.add('active');$('#'+button.dataset.page).classList.add('active');if(button.dataset.page==='seating')renderSeating();}));
 $('#attendance-date').value=localISO(today); $('#history-month').value=localISO(today).slice(0,7);
 resetSheetRows();
+$('#sort-surname').addEventListener('click',async()=>{sortBySurname=!sortBySurname;localStorage.setItem(SORT_KEY,sortBySurname?'surname':'seat');await render();});
+$('#load-excel').addEventListener('click',async()=>{
+  const file=$('#excel-file').files[0];
+  if(!file){$('#sheet-result').textContent='Choose an .xlsx or .csv file first.';return;}
+  try{
+    const extension=file.name.split('.').pop().toLocaleLowerCase();
+    if(!['xlsx','csv'].includes(extension))throw new Error('Please choose an .xlsx or .csv file. For older .xls files, open them in Excel and save as .xlsx or .csv.');
+    const grid=extension==='csv'?parseCsv(await file.text()):await readXlsxRows(file);
+    const imported=studentRowsFromGrid(grid);
+    if(!imported.length)throw new Error('No student names were found. Add a Name column, or put names in the first column.');
+    const hasDrafts=[...$('#sheet-rows').querySelectorAll('tr')].some(row=>[...row.querySelectorAll('input:not([type=file])')].some(input=>input.value.trim()));
+    if(hasDrafts&&!confirm('Replace the unsaved rows in the student spreadsheet with rows from this file?'))return;
+    const existing=await sectionStudents(),filled=assignMissingSeats(imported,existing);
+    resetSheetRows(0);for(const row of filled)addSheetRow(row);
+    sortBySurname=true;localStorage.setItem(SORT_KEY,'surname');$('#sort-surname').textContent='Sort by seat';
+    $('#sheet-result').textContent=`Loaded ${filled.length} row${filled.length===1?'':'s'}. Review the rows, add pictures if needed, then choose “Save spreadsheet rows.”`;
+    $('#excel-file').value='';
+  }catch(error){$('#sheet-result').textContent=error.message||'Could not read that file. Save it as .xlsx or .csv and try again.';}
+});
 $('#section-select').addEventListener('change',async event=>{activeSectionId=Number(event.target.value);localStorage.setItem(SECTION_KEY,String(activeSectionId));await render();});
 $('#section-form').addEventListener('submit',async event=>{event.preventDefault();const name=$('#new-section-name').value.trim();if(!name)return;const sections=await all('sections');if(sections.some(section=>section.name.trim().toLocaleLowerCase()===name.toLocaleLowerCase())){alert('A section with that name already exists.');return;}try{await write('sections',{name},'add');activeSectionId=(await all('sections')).find(section=>section.name===name).id;localStorage.setItem(SECTION_KEY,String(activeSectionId));$('#section-form').reset();$('#save-state').textContent=`${name} added.`;await render();}catch(error){alert('Could not add this section.');}});
 $('#attendance-date').addEventListener('change',async()=>{await renderPlan();await renderSeating();}); $('#history-month').addEventListener('change',renderHistory);
@@ -200,7 +319,18 @@ $('#seating').addEventListener('click',async event=>{const button=event.target.c
 $('#roster').addEventListener('click',async event=>{const del=event.target.closest('[data-delete]');if(del){if(confirm(`Remove ${del.dataset.name} and their attendance records?`)){await removeStudent(Number(del.dataset.delete));await render();}return;}const edit=event.target.closest('[data-edit]');if(edit){$('#edit-id').value=edit.dataset.edit;$('#edit-seat').value=edit.dataset.seat;$('#edit-dialog').showModal();}});
 $('#edit-form').addEventListener('submit',async event=>{if(event.submitter?.id!=='save-seat')return;event.preventDefault();const roster=await all('students'),student=roster.find(s=>s.id===Number($('#edit-id').value));student.seat=$('#edit-seat').value.trim();try{await write('students',student);$('#edit-dialog').close();await render();}catch(e){alert(e.name==='ConstraintError'?'That seat is already assigned.':'Could not update seat.');}});
 
-let installPrompt; window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('#install').hidden=false;});
-$('#install').addEventListener('click',async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('#install').hidden=true;});
+let installPrompt;
+const installButton=$('#install');
+const isInstalled=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;});
+window.addEventListener('appinstalled',()=>{installPrompt=null;installButton.textContent='App installed';});
+installButton.addEventListener('click',async()=>{
+  if(isInstalled()){alert('Classroom Seats is already installed on this device.');return;}
+  if(installPrompt){installPrompt.prompt();const choice=await installPrompt.userChoice;installPrompt=null;if(choice.outcome==='accepted')installButton.textContent='App installed';return;}
+  const instructions=/Android/i.test(navigator.userAgent)
+    ? 'In Chrome, tap ⋮, then “Install app” or “Add to Home screen,” and confirm.'
+    : 'In Microsoft Edge or Chrome, open the ⋯ menu and choose “Apps” or “Install this site as an app.” Then confirm.';
+  alert(`To install Classroom Seats on this device:\n\n${instructions}`);
+});
 if('serviceWorker' in navigator) window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{$('#save-state').textContent='Offline setup needs this app to be opened from a secure website.';}));
 openDb().then(async database=>{db=database;await render();}).catch(()=>{$('#save-state').textContent='This browser could not open local storage. Try a current version of Chrome, Edge, Firefox, or Safari.';});

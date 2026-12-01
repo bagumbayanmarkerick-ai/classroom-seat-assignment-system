@@ -18,7 +18,7 @@
       </span>
       <div><h1>Classroom Seats</h1><p>Seat assignment & attendance</p></div>
     </div>
-    <button id="install" class="install-button" hidden>Install app</button>
+    <button id="install" class="install-button" type="button">Install app</button>
   </header>
   <main>
     <nav aria-label="Main sections">
@@ -46,7 +46,7 @@
       <div id="plan" class="card-list"></div>
     </section>
     <section id="students" class="page">
-      <div class="toolbar"><div><p class="eyebrow">CLASSROOM ROSTER</p><h2>Students and seats</h2></div></div>
+      <div class="toolbar"><div><p class="eyebrow">CLASSROOM ROSTER</p><h2>Students and seats</h2></div><button type="button" id="sort-surname" class="secondary">Sort by last name A–Z</button></div>
       <form id="student-form" class="add-form">
         <label>Student name<input id="student-name" required maxlength="80" placeholder="e.g. Alex Lee"></label>
         <label>Seat label<input id="student-seat" required maxlength="20" placeholder="e.g. A1"></label>
@@ -58,6 +58,8 @@
       <p class="hint">Names and seat labels must each be unique. Changing a seat keeps attendance records.</p>
       <div class="spreadsheet-entry">
         <div class="spreadsheet-heading"><div><p class="eyebrow">FAST ENTRY</p><h3>Student spreadsheet</h3><p class="hint">Type directly into the rows, like a small spreadsheet. Name and Seat are required; pictures are optional.</p></div><button type="button" id="add-sheet-row" class="secondary">+ Add row</button></div>
+        <div class="excel-import"><label>Import an Excel file (.xlsx or .csv)<input id="excel-file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><button type="button" id="load-excel" class="secondary">Load into rows</button></div>
+        <p class="hint">Use the first sheet with columns named Name, Seat, Subject, and Grade, or First Name and Last Name. A name column is required; missing seats are filled automatically. Imported rows appear below for review before you save. Add pictures afterward if needed.</p>
         <div class="sheet-scroll"><table class="student-sheet"><thead><tr><th scope="col">Name *</th><th scope="col">Seat *</th><th scope="col">Subject</th><th scope="col">Grade</th><th scope="col">Picture</th><th scope="col"><span class="sr-only">Remove row</span></th></tr></thead><tbody id="sheet-rows"></tbody></table></div>
         <div class="bulk-actions"><button type="button" id="save-sheet" class="primary">Save spreadsheet rows</button><button type="button" id="clear-sheet" class="secondary">Clear rows</button></div>
         <div id="sheet-result" class="bulk-result" aria-live="polite"></div>

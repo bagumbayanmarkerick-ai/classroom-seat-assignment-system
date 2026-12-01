@@ -32,7 +32,7 @@ header {
 .brand-mark svg { width: 26px; height: 26px; }
 .brand h1 { margin: 0; font-size: 20px; letter-spacing: -.2px; }
 .brand p { margin: 3px 0 0; color: #b9c9df; font-size: 12px; }
-.install-button { background: #fff; color: #123b73; }
+.install-button { background: #fff; color: #123b73; font-size: 13px; padding: 9px 12px; white-space: nowrap; }
 
 main {
   max-width: 1120px;
@@ -189,6 +189,10 @@ button:focus-visible { outline: 3px solid #e3b865; outline-offset: 2px; }
 .spreadsheet-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .spreadsheet-heading h3 { margin: 4px 0; color: #234875; font-size: 16px; }
 .spreadsheet-heading .hint { margin: 0; }
+.excel-import { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin: 12px 0 8px; }
+.excel-import label { display: grid; gap: 6px; color: #45546b; font-size: 12px; font-weight: 700; }
+.excel-import input { max-width: 100%; }
+.excel-import + .hint { margin: 6px 0 12px; }
 .sheet-scroll { overflow-x: auto; }
 .student-sheet { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 .student-sheet th:nth-child(1) { width: 19%; }
@@ -259,7 +263,7 @@ button:focus-visible { outline: 3px solid #e3b865; outline-offset: 2px; }
 .section-heading { margin: 12px 0 4px; color: #234875; font-size: 18px; }
 .seating-date-note { margin: 0 0 6px; color: #65748a; font-size: 11px; font-weight: 700; }
 .classroom-layout {
-  min-width: 790px;
+  min-width: 1340px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 38px minmax(0, 1fr);
   gap: 12px;
@@ -271,29 +275,34 @@ button:focus-visible { outline: 3px solid #e3b865; outline-offset: 2px; }
 .seat-block { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .map-seat {
   min-width: 0;
-  min-height: 122px;
+  height: 96px;
+  min-height: 96px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  padding: 6px 4px 7px;
+  padding: 6px;
   border: 2px solid #315f9b;
   border-radius: 5px;
   background: #e9f0fa;
   text-align: center;
 }
-.occupied-seat { background: #fff; }
-.map-seat .portrait { width: 50px; height: 56px; border-radius: 3px; border: 1px solid #c9d5e5; }
+.occupied-seat { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: auto minmax(18px, auto) auto 24px; align-items: center; gap: 2px 5px; background: #fff; }
+.map-seat .portrait { width: 40px; height: 44px; border-radius: 3px; border: 1px solid #c9d5e5; }
 .map-seat .portrait.placeholder { font-size: 20px; }
 .seat-number { color: #315b91; font-size: 9px; font-weight: 800; line-height: 1; }
 .seat-name { max-width: 100%; color: #263a58; font-size: 9px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+.occupied-seat .portrait { grid-column: 1; grid-row: 1 / 4; }
+.occupied-seat .seat-number { grid-column: 2; grid-row: 1; justify-self: start; }
+.occupied-seat .seat-name { grid-column: 2; grid-row: 2; text-align: left; }
+.occupied-seat .map-status { grid-column: 2; grid-row: 3; justify-self: start; }
 .map-status { margin-top: 2px; padding: 3px 5px; border-radius: 999px; font-size: 8px; font-weight: 800; line-height: 1; }
 .map-status.present { color: #176a4b; background: #d9f2e6; }
 .map-status.absent { color: #a73842; background: #fde2e3; }
 .map-status.unmarked { color: #627187; background: #e9edf3; }
-.map-attendance-actions { width: 100%; display: flex; gap: 3px; margin-top: 1px; }
-.map-attendance-actions button { flex: 1; min-width: 0; padding: 3px 2px; border-radius: 4px; background: #25815d; font-size: 7px; line-height: 1.1; }
+.map-attendance-actions { width: 100%; display: flex; grid-column: 1 / 3; grid-row: 4; gap: 3px; margin-top: 0; }
+.map-attendance-actions button { flex: 1; min-width: 0; padding: 4px 2px; border-radius: 4px; background: #25815d; font-size: 8px; line-height: 1.1; }
 .map-attendance-actions button.absent { background: #bd5359; }
 .map-attendance-actions button.selected { box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #20324b; }
 .empty-seat { justify-content: center; background: #d9e7fb; }
@@ -346,7 +355,6 @@ dialog::backdrop { background: rgba(14,35,64,.48); }
   .attendance-actions button { flex: 1; }
   .tab { flex: 1; padding-inline: 8px; }
   .tab span { display: none; }
-  .install-button { display: none; }
   .unplaced-wrap .card-list { grid-template-columns: 1fr; }
   .section-toolbar { align-items: stretch; flex-direction: column; }
   .section-toolbar > label { flex: auto; }
