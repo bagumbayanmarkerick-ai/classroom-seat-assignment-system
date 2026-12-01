@@ -1,6 +1,6 @@
 {
-  "name": "Classroom Seat Assignment System",
-  "short_name": "Classroom Seats",
+  "name": "ClassroomSeatplan",
+  "short_name": "ClassroomSeatplan",
   "description": "Offline classroom seating chart, student roster, and attendance tracker",
   "start_url": "./",
   "scope": "./",

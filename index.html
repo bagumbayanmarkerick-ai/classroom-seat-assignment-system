@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
-  <title>Classroom Seats</title>
+  <title>ClassroomSeatplan</title>
 </head>
 <body>
   <header>
@@ -16,7 +16,7 @@
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v11H4zM7 19h10M9 16v3m6-3v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </span>
-      <div><h1>Classroom Seats</h1><p>Seat assignment & attendance</p></div>
+      <div><h1>ClassroomSeatplan</h1><p>Seat assignment & attendance</p></div>
     </div>
     <button id="install" class="install-button" type="button">Install app</button>
   </header>
@@ -49,25 +49,23 @@
       <div class="toolbar"><div><p class="eyebrow">CLASSROOM ROSTER</p><h2>Students and seats</h2></div><button type="button" id="sort-surname" class="secondary">Sort by last name A–Z</button></div>
       <form id="student-form" class="add-form">
         <label>Student name<input id="student-name" required maxlength="80" placeholder="e.g. Alex Lee"></label>
-        <label>Seat label<input id="student-seat" required maxlength="20" placeholder="e.g. A1"></label>
         <label>Subject<input id="student-subject" maxlength="80" placeholder="e.g. Mathematics"></label>
-        <label>Grade<input id="student-grade" maxlength="30" placeholder="e.g. 92% or A"></label>
         <label class="file-field">Student picture (optional)<input id="student-picture" type="file" accept="image/*"></label>
         <button class="primary">+ Add student</button>
       </form>
-      <p class="hint">Names and seat labels must each be unique. Changing a seat keeps attendance records.</p>
+      <p class="hint">Seats are assigned automatically by last name A–Z in the seating plan order. Adding a student may move other students to keep the names in order.</p>
       <div class="spreadsheet-entry">
-        <div class="spreadsheet-heading"><div><p class="eyebrow">FAST ENTRY</p><h3>Student spreadsheet</h3><p class="hint">Type directly into the rows, like a small spreadsheet. Name and Seat are required; pictures are optional.</p></div><button type="button" id="add-sheet-row" class="secondary">+ Add row</button></div>
+        <div class="spreadsheet-heading"><div><p class="eyebrow">FAST ENTRY</p><h3>Student spreadsheet</h3><p class="hint">Type names and optional subjects. Seats are assigned by last name when you save; pictures are optional.</p></div><button type="button" id="add-sheet-row" class="secondary">+ Add row</button></div>
         <div class="excel-import"><label>Import an Excel file (.xlsx or .csv)<input id="excel-file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><button type="button" id="load-excel" class="secondary">Load into rows</button></div>
-        <p class="hint">Use the first sheet with columns named Name, Seat, Subject, and Grade, or First Name and Last Name. A name column is required; missing seats are filled automatically. Imported rows appear below for review before you save. Add pictures afterward if needed.</p>
-        <div class="sheet-scroll"><table class="student-sheet"><thead><tr><th scope="col">Name *</th><th scope="col">Seat *</th><th scope="col">Subject</th><th scope="col">Grade</th><th scope="col">Picture</th><th scope="col"><span class="sr-only">Remove row</span></th></tr></thead><tbody id="sheet-rows"></tbody></table></div>
+        <p class="hint">Use the first sheet with columns named Name and optional Subject, or First Name and Last Name. A name column is required. Imported rows appear below for review before you save; seats are assigned by last name.</p>
+        <div class="sheet-scroll"><table class="student-sheet"><thead><tr><th scope="col">Name *</th><th scope="col">Subject</th><th scope="col">Picture</th><th scope="col"><span class="sr-only">Remove row</span></th></tr></thead><tbody id="sheet-rows"></tbody></table></div>
         <div class="bulk-actions"><button type="button" id="save-sheet" class="primary">Save spreadsheet rows</button><button type="button" id="clear-sheet" class="secondary">Clear rows</button></div>
         <div id="sheet-result" class="bulk-result" aria-live="polite"></div>
       </div>
       <details class="bulk-entry">
         <summary>Add several students from Excel</summary>
-        <p class="hint">Copy rows from Excel and paste them below in this order: <strong>Name, Seat, Subject, Grade</strong>. Use one student per row. Pictures can be added later from the regular student form.</p>
-        <textarea id="bulk-input" rows="6" spellcheck="false" aria-label="Paste student rows from Excel" placeholder="Alex Lee&#9;A1&#9;Mathematics&#9;92%&#10;Sam Kim&#9;A2&#9;Science&#9;A"></textarea>
+        <p class="hint">Copy rows from Excel and paste them below in this order: <strong>Name, Subject</strong>. Use one student per row. Seats are assigned by last name, and pictures can be added later.</p>
+        <textarea id="bulk-input" rows="6" spellcheck="false" aria-label="Paste student rows from Excel" placeholder="Alex Lee&#9;Mathematics&#10;Sam Kim&#9;Science"></textarea>
         <div class="bulk-actions"><button type="button" id="preview-bulk" class="secondary">Preview rows</button><button type="button" id="add-bulk" class="primary" disabled>Add valid students</button></div>
         <div id="bulk-result" class="bulk-result" aria-live="polite"></div>
       </details>
@@ -77,7 +75,7 @@
       <div class="toolbar"><div><p class="eyebrow">CLASSROOM LAYOUT</p><h2>Seating plan</h2></div></div>
       <h3 id="section-heading" class="section-heading"></h3>
       <p id="seating-date-note" class="seating-date-note"></p>
-      <p class="hint">Seat labels A1–E5 fill the left block; G1–K5 fill the right block. Use the Present or Absent buttons on a seat to mark attendance for the selected date.</p>
+      <p class="hint">From top to bottom: Row 5 J/I, Row 4 G/H, Row 3 E/F, Row 2 C/D, and Row 1 A/B. Seats 1–5 go left to right in each group.</p>
       <div class="classroom-scroll">
         <div class="classroom-layout" aria-label="Classroom seating chart">
           <div class="seat-block" id="left-seats" aria-label="Left seating block"></div>
@@ -90,7 +88,7 @@
           </div>
         </div>
       </div>
-      <div id="unplaced-wrap" class="unplaced-wrap" hidden><h3>Students not placed on the map</h3><p class="hint">Use a seat label such as A1, E5, G1, or K5 to place a student.</p><div id="unplaced-list" class="card-list"></div></div>
+      <div id="unplaced-wrap" class="unplaced-wrap" hidden><h3>Students not placed on the map</h3><p class="hint">Use a seat label such as A1, E5, F1, or J5 to place a student.</p><div id="unplaced-list" class="card-list"></div></div>
     </section>
     <section id="history" class="page">
       <div class="toolbar"><h2>Attendance history</h2><label>Month <input id="history-month" type="month"></label></div>
