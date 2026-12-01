@@ -51,6 +51,15 @@ function all(store) { return new Promise((resolve,reject)=>{const r=db.transacti
 function write(store, value, method='put') { return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store)[method](value);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 function writeMany(store, values, method='add') { return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),objectStore=tx.objectStore(store);for(const value of values)objectStore[method](value);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
 function removeStudent(id) { return new Promise((resolve,reject)=>{const tx=db.transaction(['students','attendance'],'readwrite');tx.objectStore('students').delete(id);const req=tx.objectStore('attendance').index('studentId').openCursor(IDBKeyRange.only(id));req.onsuccess=()=>{const c=req.result;if(c){c.delete();c.continue();}};tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);}); }
+async function removeSection(sectionId) {
+  const studentIds=(await all('students')).filter(student=>Number(student.sectionId)===Number(sectionId)).map(student=>student.id);
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(['sections','students','attendance'],'readwrite'),students=tx.objectStore('students'),attendance=tx.objectStore('attendance');
+    tx.objectStore('sections').delete(Number(sectionId));
+    for(const id of studentIds){students.delete(id);const request=attendance.index('studentId').openCursor(IDBKeyRange.only(id));request.onsuccess=()=>{const cursor=request.result;if(cursor){cursor.delete();cursor.continue();}};}
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+}
 const esc = (s) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function lastName(name) {
   const value=String(name||'').trim();
@@ -61,7 +70,7 @@ function lastName(name) {
 const sortRoster = (items) => items.sort((a,b)=>sortBySurname
   ? lastName(a.name).localeCompare(lastName(b.name),undefined,{sensitivity:'base'})||a.name.localeCompare(b.name,undefined,{sensitivity:'base'})
   : a.seat.localeCompare(b.seat,undefined,{numeric:true,sensitivity:'base'}));
-const surnameSeatOrder=['J','I','G','H','E','F','C','D','A','B'].flatMap(letter=>[1,2,3,4,5].map(number=>`${letter}${number}`));
+const surnameSeatOrder=['A','B','C','D','E','F','G','H','J','I'].flatMap(letter=>[1,2,3,4,5].map(number=>`${letter}${number}`));
 async function saveStudentsInSurnameOrder(entries) {
   const allStudents=await all('students'),section=allStudents.filter(student=>Number(student.sectionId)===activeSectionId);
   const names=new Set(section.map(student=>student.name.trim().toLocaleLowerCase()));
@@ -202,6 +211,7 @@ async function renderSectionControls() {
   $('#section-select').value=String(activeSectionId);
   const active=sections.find(section=>section.id===activeSectionId);
   $('#section-heading').textContent=active?.name||'Section A';
+  $('#delete-section').disabled=sections.length<=1;
 }
 async function render() { await renderSectionControls(); await Promise.all([renderPlan(),renderRoster(),renderSeating(),renderHistory()]); }
 async function renderPlan() {
@@ -271,6 +281,15 @@ $('#load-excel').addEventListener('click',async()=>{
   }catch(error){$('#sheet-result').textContent=error.message||'Could not read that file. Save it as .xlsx or .csv and try again.';}
 });
 $('#section-select').addEventListener('change',async event=>{activeSectionId=Number(event.target.value);localStorage.setItem(SECTION_KEY,String(activeSectionId));await render();});
+$('#delete-section').addEventListener('click',async()=>{
+  const [sections,students]=await Promise.all([all('sections'),all('students')]);
+  if(sections.length<=1){alert('You need to keep at least one section.');return;}
+  const section=sections.find(item=>Number(item.id)===activeSectionId);if(!section)return;
+  const count=students.filter(student=>Number(student.sectionId)===activeSectionId).length;
+  if(!confirm(`Delete ${section.name}? This also deletes its ${count} student${count===1?'':'s'} and attendance history.`))return;
+  try{await removeSection(activeSectionId);activeSectionId=sections.find(item=>Number(item.id)!==Number(section.id)).id;localStorage.setItem(SECTION_KEY,String(activeSectionId));$('#save-state').textContent=`${section.name} deleted.`;await render();}
+  catch(error){alert('Could not delete this section. Please try again.');}
+});
 $('#section-form').addEventListener('submit',async event=>{event.preventDefault();const name=$('#new-section-name').value.trim();if(!name)return;const sections=await all('sections');if(sections.some(section=>section.name.trim().toLocaleLowerCase()===name.toLocaleLowerCase())){alert('A section with that name already exists.');return;}try{await write('sections',{name},'add');activeSectionId=(await all('sections')).find(section=>section.name===name).id;localStorage.setItem(SECTION_KEY,String(activeSectionId));$('#section-form').reset();$('#save-state').textContent=`${name} added.`;await render();}catch(error){alert('Could not add this section.');}});
 $('#attendance-date').addEventListener('change',async()=>{await renderPlan();await renderSeating();}); $('#history-month').addEventListener('change',renderHistory);
 $('#student-form').addEventListener('submit',async event=>{event.preventDefault();const name=$('#student-name').value.trim(),subject=$('#student-subject').value.trim(),file=$('#student-picture').files[0];try{const picture=await imageAsDataUrl(file);await saveStudentsInSurnameOrder([{name,subject,picture,sectionId:activeSectionId}]);$('#student-form').reset();$('#save-state').textContent='Student saved and seats arranged by last name.';await render();}catch(e){alert(e.message||'Could not save student or picture.');}});
